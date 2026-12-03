@@ -7,14 +7,16 @@
             "apiKey": "",
             "models": [
                 //"tobestyledintro/minicpm5-2b:latest",
-                //"qwen3.5:0.8b",
-                //"granite4.2:3b",
+                "qwen3.5:0.8b",
+                "granite4.2:3b",
                 //"qwen3.5:4b",
                 //"ministral-3:3b",
                 //"gemma4:e4b",
-                //"granite4.2:8b",
-                //"qwen3.5:9b",
-                //"ministral-3:14b",
+                "lfm2.5:8b",
+                "granite4.2:8b",
+                "qwen3.5:9b",
+                "SpeakLeash/bielik-11b-v3.1-instruct:Q4_K_M",
+                "gemma4:12b",
                 "phi4:14b"
             ]
         }

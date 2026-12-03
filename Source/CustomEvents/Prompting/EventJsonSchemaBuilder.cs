@@ -120,6 +120,7 @@ namespace RimTelligence.CustomEvents.Prompting
                 properties["severity"] = new Dictionary<string, object>
                 {
                     ["type"] = "string",
+                    ["enum"] = new List<string> { "LOW", "MEDIUM", "HIGH", "EXTREME" }
                 };
                 required.Add("severity");
             }

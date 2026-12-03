@@ -10,6 +10,21 @@ semver section when a version is released.
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-03
+
+### Added
+- Add per-model `ThinkingMode` (`Default`, `Off`, `Low`) to `ProviderConfig`, mod settings, and benchmark config
+- Add `PromptParts` to split narrator rules (system message) from facts/consequences (user message)
+
+### Changed
+- Disable thinking (`ChatReasoningEfforts.None`) by default for self-hosted models with rejection fallback and a `MaxTokens = 600` cap
+- Trim prompts by shortening definition descriptions (`DefChoicesAsync`), using names only for animals/crops, and skipping unused faction relations
+- Tighten title/length instructions, constrain `severity` enum in `EventJsonSchemaBuilder`, and skip the 60s retry delay on parse failures
+- Update benchmarks to send split system/user prompts and JSON schemas
+
+### Fixed
+- Reject blank `letterTitle` or `letterText` in `LlmResponseParser.ParseEvent` so failed responses retry instead of using fallback strings
+
 ## [0.21.1] - 2026-11-19
 
 ### Fixed
