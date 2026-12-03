@@ -43,6 +43,9 @@ namespace RimTelligence.Llm
         /// <summary>Per-request timeout. The underlying HTTP call may keep running after this.</summary>
         public TimeSpan RequestTimeout = TimeSpan.FromSeconds(360);
 
+        /// <summary>Self-hosted only: thinking models (granite, qwen3...) burn thousands of tokens otherwise.</summary>
+        public bool DisableThinking = true;
+
         /// <summary>
         /// Off by default: sending ReasoningEffort to a non-reasoning model is a 400.
         /// When on, a "reasoning" rejection just drops the parameter and retries the same mode.
@@ -63,20 +66,22 @@ namespace RimTelligence.Llm
         }
         public Task<LlmConnectionResult> GetLlmResponseWithDetailsAsync(
             string prompt, object jsonSchema = null, string schemaName = "rimtelligence_event",
-            ProviderConfig configOverride = null, LlmOutputMode mode = LlmOutputMode.Auto)
+            ProviderConfig configOverride = null, LlmOutputMode mode = LlmOutputMode.Auto,
+            string systemPrompt = null)
         {
-            return RunAsync(prompt, jsonSchema, schemaName, configOverride, mode);
+            return RunAsync(prompt, jsonSchema, schemaName, configOverride, mode, systemPrompt);
         }
 
         public Task<LlmConnectionResult> WarmUpAsync(string greeting = "hello", ProviderConfig configOverride = null)
         {
-            return RunAsync(greeting, null, null, configOverride, LlmOutputMode.Text);
+            return RunAsync(greeting, null, null, configOverride, LlmOutputMode.Text, null);
         }
 
         // ------------------------------------------------------------------ core
 
         private async Task<LlmConnectionResult> RunAsync(
-            string prompt, object jsonSchema, string schemaName, ProviderConfig configOverride, LlmOutputMode mode)
+            string prompt, object jsonSchema, string schemaName, ProviderConfig configOverride,
+            LlmOutputMode mode, string systemPrompt)
         {
             ProviderConfig config = configOverride ?? AIStorytellerMod.Settings?.ActiveProvider;
             if (config == null)
@@ -90,6 +95,8 @@ namespace RimTelligence.Llm
             try
             {
                 LLmProviders provider = ProviderCatalog.ResolveProvider(config.providerId);
+                bool selfHosted = ProviderCatalog.IsSelfHosted(provider);
+                ThinkingMode effectiveThinking = ResolveThinkingMode(config, selfHosted);
                 TornadoApi api = GetApi(config, provider);
                 ChatModel model = ProviderCatalog.BuildChatModel(config);
                 Capabilities caps = CapabilityCache.GetOrAdd(CapabilityKey(config), _ => new Capabilities());
@@ -98,7 +105,9 @@ namespace RimTelligence.Llm
 
                 foreach (Step step in BuildLadder(mode, jsonSchema, caps))
                 {
-                    StepOutcome outcome = await RunStepAsync(api, model, caps, step, prompt, jsonSchema, schemaName)
+                    StepOutcome outcome = await RunStepAsync(
+                            api, model, caps, step, selfHosted, effectiveThinking,
+                            systemPrompt, prompt, jsonSchema, schemaName)
                         .ConfigureAwait(false);
 
                     if (outcome.Error == null)
@@ -154,21 +163,36 @@ namespace RimTelligence.Llm
             }
         }
 
+        private ThinkingMode ResolveThinkingMode(ProviderConfig config, bool selfHosted)
+        {
+            if (config.thinking != ThinkingMode.Default)
+                return config.thinking;
+
+            if (DisableThinking && selfHosted)
+                return ThinkingMode.Off;
+
+            return PreferLowReasoning ? ThinkingMode.Low : ThinkingMode.Default;
+        }
+
         /// <summary>One mode: sends the request, retrying only transient failures.</summary>
         private async Task<StepOutcome> RunStepAsync(
             TornadoApi api, ChatModel model, Capabilities caps, Step step,
-            string prompt, object jsonSchema, string schemaName)
+            bool selfHosted, ThinkingMode thinkingMode,
+            string systemPrompt, string prompt, object jsonSchema, string schemaName)
         {
-            bool reasoning = PreferLowReasoning && caps.Reasoning != Tri.No && step != Step.Text;
+            bool reasoning = thinkingMode == ThinkingMode.Low && caps.Reasoning != Tri.No && (selfHosted || step != Step.Text);
+            bool noThinking = thinkingMode == ThinkingMode.Off && caps.Reasoning != Tri.No && (selfHosted || step != Step.Text);
             int transientRetries = 0;
 
             while (true)
             {
                 try
                 {
-                    ChatRichResponse rich = await SendOnce(api, model, step, reasoning, prompt, jsonSchema, schemaName)
+                    ChatRichResponse rich = await SendOnce(
+                            api, model, step, reasoning, noThinking,
+                            systemPrompt, prompt, jsonSchema, schemaName)
                         .ConfigureAwait(false);
-                    if (reasoning) caps.Reasoning = Tri.Yes;
+                    if (reasoning || noThinking) caps.Reasoning = Tri.Yes;
                     return new StepOutcome { Response = rich };
                 }
                 catch (Exception exception)
@@ -176,12 +200,15 @@ namespace RimTelligence.Llm
                     LlmErrorInfo error = LlmErrorClassifier.Classify(exception);
 
                     bool featureProblem = error.Kind == LlmErrorKind.Unsupported || error.Kind == LlmErrorKind.BadRequest;
-                    if (reasoning && featureProblem && error.Raw.Contains("reasoning"))
+                    if ((reasoning || noThinking) && featureProblem
+                        && error.Raw != null && error.Raw.IndexOf("reasoning", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
                         // Not a mode problem: just this parameter. Drop it and repeat the same mode.
+                        string rejectedMode = noThinking ? "none" : "low";
                         caps.Reasoning = Tri.No;
                         reasoning = false;
-                        ModLogger.Message("[LLM] Model rejects reasoning effort; continuing without it.");
+                        noThinking = false;
+                        ModLogger.Message("[LLM] Model rejects reasoning effort '" + rejectedMode + "'; continuing without it. (" + error.Raw + ")");
                         continue;
                     }
 
@@ -202,12 +229,16 @@ namespace RimTelligence.Llm
         }
 
         private async Task<ChatRichResponse> SendOnce(
-            TornadoApi api, ChatModel model, Step step, bool reasoning,
-            string prompt, object jsonSchema, string schemaName)
+            TornadoApi api, ChatModel model, Step step, bool reasoning, bool noThinking,
+            string systemPrompt, string prompt, object jsonSchema, string schemaName)
         {
             ChatRequest request = new ChatRequest { Model = model };
             if (reasoning)
                 request.ReasoningEffort = ChatReasoningEfforts.Low;
+            else if (noThinking)
+                request.ReasoningEffort = ChatReasoningEfforts.None;
+
+            request.MaxTokens = 600;
 
             if (step == Step.Structured)
                 request.ResponseFormat = ChatRequestResponseFormats.StructuredJson(schemaName, jsonSchema);
@@ -215,6 +246,8 @@ namespace RimTelligence.Llm
                 request.ResponseFormat = ChatRequestResponseFormats.Json;
 
             Conversation chat = api.Chat.CreateConversation(request);
+            if (!string.IsNullOrWhiteSpace(systemPrompt))
+                chat.AppendSystemMessage(systemPrompt);
             chat.AppendUserInput(prompt);
             return await WithTimeout(chat.GetResponseRich(), RequestTimeout).ConfigureAwait(false);
         }

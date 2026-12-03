@@ -42,13 +42,13 @@ namespace RimTelligence.CustomEvents.Workers
             {
                 // Select events and build prompt asynchronously: embedding & RAG run without blocking game loop.
                 List<IEffect> chosenEvents = HeuristicEventSelector.Select(snapshot);
-                string prompt = await ProperPromptGenerator.BuildSystemPromptAsync(chosenEvents, snapshot);
+                PromptParts parts = await ProperPromptGenerator.BuildPromptPartsAsync(chosenEvents, snapshot);
                 object schema = EventJsonSchemaBuilder.Build(chosenEvents, snapshot);
                 ModLogger.Message($"JSON Schema for LLM:\n{JsonConvert.SerializeObject(schema)}");
-                ModLogger.Message($"Prompt: {prompt}");
+                ModLogger.Message($"System Prompt:\n{parts.SystemPrompt}\nUser Prompt:\n{parts.UserPrompt}");
 
                 LlmCustomEvent finalEvent = await RequestEventAsync(
-                    prompt, chosenEvents, jsonSchema: schema, snapshot: snapshot);
+                    parts.UserPrompt, chosenEvents, jsonSchema: schema, snapshot: snapshot, systemPrompt: parts.SystemPrompt);
                 if (finalEvent != null)
                     FireLlmEvent(finalEvent, map);
             }
@@ -107,20 +107,23 @@ namespace RimTelligence.CustomEvents.Workers
            bool announceFailure = true,
            Action<LlmConnectionResult> onResponse = null,
            object jsonSchema = null,
-           ColonySnapshot snapshot = null)
+           ColonySnapshot snapshot = null,
+           string systemPrompt = null)
         {
             LLMCommunicationHandler communication = new LLMCommunicationHandler();
 
             string llmProvider = "unknown";
             string llmModel = "unknown";
             string lastFailureReason = "Unknown error.";
+            bool skipDelayOnNextAttempt = false;
 
             for (int attempt = 1; attempt <= maxAttempts; attempt++)
             {
-                if (attempt > 1)
+                if (attempt > 1 && !skipDelayOnNextAttempt)
                 {
                     await Task.Delay(RetryDelay);
                 }
+                skipDelayOnNextAttempt = false;
 
                 string responseRaw;
                 int promptTokens, completionTokens, reasoningTokens;
@@ -128,7 +131,7 @@ namespace RimTelligence.CustomEvents.Workers
                 try
                 {
                     LlmConnectionResult result = await communication.GetLlmResponseWithDetailsAsync(
-                            prompt, jsonSchema: jsonSchema, configOverride: providerConfig);
+                            prompt, jsonSchema: jsonSchema, configOverride: providerConfig, systemPrompt: systemPrompt);
                     onResponse?.Invoke(result);
 
                     llmProvider = result?.providerId ?? "unknown";
@@ -177,6 +180,7 @@ namespace RimTelligence.CustomEvents.Workers
                 if (!parseResult.isSuccess || parseResult.data == null)
                 {
                     lastFailureReason = parseResult.errorMessage;
+                    skipDelayOnNextAttempt = true;
                     ModLogger.Error($"[Step 2] Attempt {attempt}/{maxAttempts}: Parse failed. Provider: {llmProvider}, Model: {llmModel}, Reason: {lastFailureReason}\nPreview: {parseResult.responsePreview}");
                     continue;
                 }

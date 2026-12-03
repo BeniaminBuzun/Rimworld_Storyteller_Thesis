@@ -83,10 +83,10 @@ namespace RimTelligence.Benchmark
                     effect.Config.RelatedDefList = ItemCategoryRegistry.DrawRandomCategory();
 
                 var chosen = new List<IEffect> { effect };
-                string prompt;
+                PromptParts parts;
                 try
                 {
-                    prompt = ProperPromptGenerator.BuildSystemPrompt(chosen, snapshot);
+                    parts = ProperPromptGenerator.BuildPromptParts(chosen, snapshot);
                 }
                 catch (Exception exception)
                 {
@@ -94,9 +94,17 @@ namespace RimTelligence.Benchmark
                     continue;
                 }
 
+                string combinedPrompt = parts.SystemPrompt + "\n\n" + parts.UserPrompt;
                 string promptPath = Path.Combine(promptDirectory, $"single-{effectName}.txt");
-                File.WriteAllText(promptPath, prompt);
-                cases.Add(new SingleEffectCase { EffectName = effectName, Prompt = prompt, Chosen = chosen });
+                File.WriteAllText(promptPath, combinedPrompt);
+                cases.Add(new SingleEffectCase
+                {
+                    EffectName = effectName,
+                    SystemPrompt = parts.SystemPrompt,
+                    Prompt = parts.UserPrompt,
+                    CombinedLength = combinedPrompt.Length,
+                    Chosen = chosen
+                });
             }
 
             ModLogger.Message($"[Benchmark][single] Snapshot '{snapshot.colonyName}' -> {cases.Count} single-effect prompts.");
@@ -128,10 +136,10 @@ namespace RimTelligence.Benchmark
                         for (int run = 1; run <= repeatCount; run++)
                         {
                             string runLabel = repeatCount > 1 ? $" run {run}/{repeatCount}" : "";
-                            ModLogger.Message($"[Benchmark][single] {model} x {testCase.EffectName}{runLabel} ({testCase.Prompt.Length} chars)");
+                            ModLogger.Message($"[Benchmark][single] {model} x {testCase.EffectName}{runLabel} ({testCase.CombinedLength} chars)");
 
                             BenchmarkResult result = await ModelBenchmark.RunPromptAsync(
-                                providerConfig, provider.name, model, testCase.Prompt, testCase.Chosen,snapshot, warmUpMs);
+                                providerConfig, provider.name, model, testCase.Prompt, testCase.Chosen, snapshot, warmUpMs, testCase.SystemPrompt);
                             result.run = run;
                             results.Add(result);
 
@@ -172,7 +180,9 @@ namespace RimTelligence.Benchmark
         private sealed class SingleEffectCase
         {
             public string EffectName;
+            public string SystemPrompt;
             public string Prompt;
+            public int CombinedLength;
             public List<IEffect> Chosen;
         }
     }

@@ -153,6 +153,20 @@ namespace RimTelligence.AIStoryteller
 
             listing.Gap(4f);
             DrawModelField(listing, config, provider, false);
+
+            listing.Gap(4f);
+            listing.Label("Thinking mode:");
+            Rect thinkingRect = listing.GetRect(24f);
+            if (Widgets.ButtonText(thinkingRect, config.thinking.ToString()))
+            {
+                var menu = new List<FloatMenuOption>();
+                foreach (ThinkingMode mode in System.Enum.GetValues(typeof(ThinkingMode)))
+                {
+                    ThinkingMode modeLocal = mode;
+                    menu.Add(new FloatMenuOption(mode.ToString(), () => config.thinking = modeLocal));
+                }
+                Find.WindowStack.Add(new FloatMenu(menu));
+            }
         }
 
         private void DrawEmbeddingSourceSection(Listing_Standard listing)
