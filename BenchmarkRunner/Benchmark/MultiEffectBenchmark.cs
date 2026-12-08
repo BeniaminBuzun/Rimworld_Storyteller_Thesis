@@ -95,10 +95,10 @@ namespace RimTelligence.Benchmark
                         for (int run = 1; run <= repeatCount; run++)
                         {
                             string runLabel = repeatCount > 1 ? $" run {run}/{repeatCount}" : "";
-                            ModLogger.Message($"[Benchmark][multi] {model} x {testCase.CaseName}{runLabel} ({testCase.EffectCount} effects, {testCase.Prompt.Length} chars)");
+                            ModLogger.Message($"[Benchmark][multi] {model} x {testCase.CaseName}{runLabel} ({testCase.EffectCount} effects, {testCase.CombinedLength} chars)");
 
                             BenchmarkResult result = await ModelBenchmark.RunPromptAsync(
-                                providerConfig, provider.name, model, testCase.Prompt, testCase.Chosen,snapshot, warmUpMs);
+                                providerConfig, provider.name, model, testCase.Prompt, testCase.Chosen, snapshot, warmUpMs, testCase.SystemPrompt);
                             result.run = run;
                             results.Add(result);
 
@@ -185,16 +185,18 @@ namespace RimTelligence.Benchmark
                     }
 
                     string caseName = $"HeuristicDraw_{i + 1}_{string.Join("+", drawn.Select(e => e.Config.EffectName))}";
-                    string prompt = ProperPromptGenerator.BuildSystemPrompt(drawn, snapshot);
+                    PromptParts parts = ProperPromptGenerator.BuildPromptParts(drawn, snapshot);
+                    string combined = parts.SystemPrompt + "\n\n" + parts.UserPrompt;
                     string promptPath = Path.Combine(promptDirectory, $"multi-{SanitizeFileName(caseName)}.txt");
-                    File.WriteAllText(promptPath, prompt);
+                    File.WriteAllText(promptPath, combined);
 
                     cases.Add(new MultiEffectCase
                     {
                         CaseName = string.Join(" + ", drawn.Select(e => e.Config.EffectName)),
                         Description = $"Storyteller heuristic draw #{i + 1}",
                         Chosen = drawn,
-                        Prompt = prompt
+                        SystemPrompt = parts.SystemPrompt,
+                        Prompt = parts.UserPrompt
                     });
                 }
 
@@ -302,10 +304,10 @@ namespace RimTelligence.Benchmark
                 return null;
             }
 
-            string prompt;
+            PromptParts parts;
             try
             {
-                prompt = ProperPromptGenerator.BuildSystemPrompt(chosen, snapshot);
+                parts = ProperPromptGenerator.BuildPromptParts(chosen, snapshot);
             }
             catch (Exception exception)
             {
@@ -316,14 +318,15 @@ namespace RimTelligence.Benchmark
             string caseName = string.Join(" + ", chosen.Select(e => e.Config.EffectName));
             string sanitized = SanitizeFileName(label);
             string promptPath = Path.Combine(promptDirectory, $"multi-{sanitized}.txt");
-            File.WriteAllText(promptPath, prompt);
+            File.WriteAllText(promptPath, parts.SystemPrompt + "\n\n" + parts.UserPrompt);
 
             return new MultiEffectCase
             {
                 CaseName = caseName,
                 Description = description ?? caseName,
                 Chosen = chosen,
-                Prompt = prompt
+                SystemPrompt = parts.SystemPrompt,
+                Prompt = parts.UserPrompt
             };
         }
 
@@ -401,7 +404,9 @@ namespace RimTelligence.Benchmark
         public string CaseName;
         public string Description;
         public List<IEffect> Chosen;
+        public string SystemPrompt;
         public string Prompt;
+        public int CombinedLength => (SystemPrompt?.Length ?? 0) + (Prompt?.Length ?? 0);
         public int EffectCount => Chosen?.Count ?? 0;
     }
 }
