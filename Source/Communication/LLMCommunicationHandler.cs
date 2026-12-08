@@ -57,7 +57,8 @@ namespace RimTelligence.Llm
             TornadoApi api = BuildApi(config, provider);
             Conversation chat = api.Chat.CreateConversation(new ChatRequest
             {
-                Model = ProviderCatalog.BuildChatModel(config)
+                Model = ProviderCatalog.BuildChatModel(config),
+                ReasoningEffort = ChatReasoningEfforts.Medium
             });
             return chat;
         }
