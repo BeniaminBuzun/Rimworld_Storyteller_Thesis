@@ -23,16 +23,7 @@ namespace RimTelligence.AIStoryteller
                 var stateTracker = Current.Game.GetComponent<StorytellerState>();
                 if (stateTracker.shouldFireIncident(target))
                 {
-                    var incidentToFire = stateTracker.GetNextIncident(target, this);
-                    if (incidentToFire != null)
-                    {
-                        ModLogger.Message($"Firing incident: {incidentToFire.def.defName}");
-                        yield return incidentToFire;
-                    }
-                    else
-                    {
-                        ModLogger.Error($"Failed to locate {INCIDENT_DEFNAME} def in the DefDatabase");
-                    }
+                    stateTracker.RunNextIncident(target, this);
                 }
             }
 

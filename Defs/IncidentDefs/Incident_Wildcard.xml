@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <IncidentDef>
+    <defName>WildcardIncident</defName>
+    <label>wildcard</label>
+    <category>Misc</category>
+    <targetTags>
+      <li>Map_PlayerHome</li>
+    </targetTags>
+    <workerClass>RimTelligence.Source.AiEventCreation.IncidentWorker_Wildcard</workerClass>
+    <baseChance>1.0</baseChance>
+    <earliestDay>3</earliestDay>
+    <minThreatPoints>0</minThreatPoints>
+  </IncidentDef>
+</Defs>

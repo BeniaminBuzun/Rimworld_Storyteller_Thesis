@@ -8,7 +8,7 @@ using RimTelligence.Source.DataSnapshots.Triggers;
 using RimWorld;
 using System.Collections.Generic;
 using Verse;
-namespace RimTelligence.AIStoryteller
+namespace RimTelligence.Source.AIStoryteller
 {
     public enum Severity
     {

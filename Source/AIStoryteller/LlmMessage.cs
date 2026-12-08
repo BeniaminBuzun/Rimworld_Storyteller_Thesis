@@ -1,6 +1,6 @@
 ﻿using LlmTornado.Chat;
 
-namespace RimTelligence.Source.AIStoryteller
+namespace RimTelligence.AIStoryteller
 {
     internal class LlmMessage : ChatMessage
     {

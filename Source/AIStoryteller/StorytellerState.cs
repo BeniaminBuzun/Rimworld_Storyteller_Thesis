@@ -1,25 +1,21 @@
 using LlmTornado.Chat;
-using RimTelligence.AIStoryteller;
-using RimTelligence.DataSnapshots;
+using LlmTornado.Code;
 using RimTelligence.Llm;
 using RimTelligence.Source.CustomEvents.Prompting.BatchGeneration;
-using RimTelligence.Source.DataSnapshots.Triggers;
 using RimWorld;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Verse;
+using RimTelligence.Source.AiEventCreation;
 namespace RimTelligence.Source.AIStoryteller
 {
     internal class StorytellerState : GameComponent
     {
         private Conversation llmStoryGenerator;
-        private Conversation llmStoryConverter;
-        private Trigger trigger = null;
-        private Queue<FiringIncident> incidentQueue = new Queue<FiringIncident>();
+        private Queue<String> incidentQueue = new Queue<String>();
         private Queue<EventResponse> incidentData = new Queue<EventResponse>();
         private int ticksAfterLastIncident = 0;
         private int delayBeforeNextIncident = 0;
@@ -30,7 +26,7 @@ namespace RimTelligence.Source.AIStoryteller
         public override void ExposeData()
         {
             base.ExposeData();
-            Scribe_Values.Look(ref incidentQueue, "incidentQueue", new Queue<FiringIncident>());
+            Scribe_Values.Look(ref incidentQueue, "incidentQueue", new Queue<string>());
             Scribe_Values.Look(ref incidentData, "incidentData", new Queue<EventResponse>());
             Scribe_Values.Look(ref ticksAfterLastIncident, "ticksAfterLastIncident", 0);
             Scribe_Values.Look(ref delayBeforeNextIncident, "delayBeforeNextIncident", 0);
@@ -85,7 +81,7 @@ namespace RimTelligence.Source.AIStoryteller
         }
 
 
-        public FiringIncident GetNextIncident(IIncidentTarget target, StorytellerComp comp)
+        public async void RunNextIncident(IIncidentTarget target, StorytellerComp comp)
         {
             if (incidentQueue.Count == 0)
             {
@@ -94,22 +90,49 @@ namespace RimTelligence.Source.AIStoryteller
             }
             ModLogger.Message($"incidents left: {incidentQueue.Count}");
 
+            delayBeforeNextIncident = 600;
+            const int MaxFixAttempts = 6;
 
-            var currentlyRunIncidentData = incidentData.Dequeue();
-            //ModLogger.Message($"check for triggers: {currentlyRunIncidentData.runAfter}");
-            if (currentlyRunIncidentData.runAfter == "longDelay")
-            {
-                delayBeforeNextIncident = 60000; // 60 seconds
-            }
-            else if (currentlyRunIncidentData.runAfter == "shortDelay")
-            {
-                delayBeforeNextIncident = 10000; // 10 seconds
-            }
-            else
-            {
-                delayBeforeNextIncident = 0;
-            }
-            //else if (currentlyRunIncidentData.runAfter == "customTrigger")
+            string currentlyRunIncidentData = incidentQueue.Dequeue();
+            llmStoryGenerator.AddMessage(new ChatMessage(ChatMessageRoles.User, $"Create rimworld incident based on following story: {currentlyRunIncidentData}" +
+                $"Simplify events if you have to, it does not have to be direct recreation.\r\nMake sure to use rimworld 1.7.\r\n\r\n" +
+                $"Your code should be inside following function:\r\n\r\nusing System;\r\nusing System.Linq;\r\nusing RimWorld;\r\nusing Verse;\r\nusing RimTelligence;\r\nusing RimTelligence.Source.AiEventCreation;\r\n\r\npublic class MyWildcard : IWildcardIncident\r\n{{\r\n    public bool Execute(IncidentParms parms)\r\n    {{\r\n        \r\n    }}\r\n}}" +
+                $"Return only code, nothing else"));
+
+                ChatRichResponse response = await GetResponseWithRetryAsync(llmStoryGenerator);
+                ModLogger.Message(response.Text);
+
+                if (target is Map map)
+                {
+                    string code = WildcardRunner.ExtractCode(response.Text);
+
+                    for (int attempt = 0; ; attempt++)
+                    {
+                        if (WildcardRunner.TrySaveAndRun(code, map, out string compileError))
+                            break; // compiled and fired
+
+                        if (compileError == null)
+                            break; // failed for a non-compile reason (no map, IO error, runtime error)
+
+                        if (attempt >= MaxFixAttempts)
+                        {
+                            ModLogger.Message($"Giving up after {MaxFixAttempts} fix attempts. Last error:\n{compileError}");
+                            break;
+                        }
+
+                        ModLogger.Message($"Compile error, asking AI to fix (attempt {attempt + 1}/{MaxFixAttempts}):\n{compileError}");
+
+                        llmStoryGenerator.AddMessage(new ChatMessage(ChatMessageRoles.User,
+                            "The code failed to compile with the following errors:\r\n\r\n" +
+                            compileError +
+                            "\r\nFix the errors and return the complete corrected code, " +
+                            "using the same class and function structure as before. Make sure to use rimworld 1.7. Return only the corrected code, nothing else"));
+
+                        response = await GetResponseWithRetryAsync(llmStoryGenerator);
+                        ModLogger.Message(response.Text);
+                        code = WildcardRunner.ExtractCode(response.Text);
+                    }
+                }            //else if (currentlyRunIncidentData.runAfter == "customTrigger")
             //{
             //    delayBeforeNextIncident = 0; // No delay, wait for trigger
             //}
@@ -126,7 +149,6 @@ namespace RimTelligence.Source.AIStoryteller
             //    trigger.RunBefore(target as Map);
             //}
             ticksAfterLastIncident = 0;
-            return incidentQueue.Dequeue();
 
         }
         private void generateNewEvents(IIncidentTarget target, StorytellerComp comp)
@@ -192,7 +214,6 @@ namespace RimTelligence.Source.AIStoryteller
         private async void LlmCall(Map target)
         {
 
-            //ColonySnapshot snapshot = ColonySnapshotCapturer.Capture(target);
 
             //create a list of human readable labels of events
             List<string> defNames = DefDatabase<IncidentDef>.AllDefsListForReading
@@ -219,97 +240,24 @@ namespace RimTelligence.Source.AIStoryteller
                 group => group.Key,
                 group => group.First().defName
             );
-            string generationPrompt = "You ara a rimworld storyteller. Create short self-contained story consisting multiple consecutive events. Events should work together as a story connecting one to the other. Story should have a clear beginning, middle, and end. Avoid repetitive content. Avid Resolve all mysteries you create. The world is harsh and unforgiving place, your story should reflect that. Use only available events.\r\n" +
-            "Use only available events. Available events: " + string.Join(", ", defLabels);
+            //ColonySnapshot snapshot = ColonySnapshotCapturer.Capture(target);
 
             string conversionPrompt = "Convert following rimworld events to JSON format: {events:[ {eventName: <name of event>, message:<message displayed when executing event>, runAfter: <how soon should next event occur: longDelay, shortDelay> } ] }\r\n" +
             "Available events: " + string.Join(", ", defNames) + "\r\n";
 
 
+            string generationPrompt = "Write a rimworld story. Story should be consisted of 3-8 incdents, and not be focused on individual colonists, but on a bigger picutre. Story should be for a player to expirience - descripe what happens to colony, but leave reaction to player. Separate each event with ;";
             LLMCommunicationHandler com = new LLMCommunicationHandler();
-            //if (llmStoryGenerator == null)
-            //{
-
             llmStoryGenerator = await com.StartNewConversation();
             llmStoryGenerator.AppendSystemMessage(generationPrompt);
-            //}
-            //if (llmStoryConverter == null)
-            //{
-
-            llmStoryConverter = await com.StartNewConversation();
-            llmStoryConverter.AppendSystemMessage(conversionPrompt);
-            //}
-            llmStoryGenerator.AddMessage(new ChatMessage { Role = LlmTornado.Code.ChatMessageRoles.User, Content = "Generate new story" });
-            
             ChatRichResponse response = await GetResponseWithRetryAsync(llmStoryGenerator);
-            //ChatRichResponse response = await llmStoryGenerator.GetResponseRich();
+            List<String> events = response.Text.Split(';').Select(e => e.Trim()).Where(e => !string.IsNullOrEmpty(e)).ToList();
 
-            ModLogger.Message($"LLM request sent");
-            ModLogger.Message($"{generationPrompt}");
-            string story = response.Text;
-            ModLogger.Message($"llm 1st stage response: {story}");
-
-            llmStoryConverter.AddMessage(new ChatMessage { Role = LlmTornado.Code.ChatMessageRoles.User, Content = story });
-            //ChatRichResponse response2 = await llmStoryConverter.GetResponseRich();
-            ChatRichResponse response2 = await GetResponseWithRetryAsync(llmStoryConverter); 
-            string jsonPlainText = response2.Text;
-            ModLogger.Message($"{conversionPrompt}");
-
-
-            int startIndex = jsonPlainText.IndexOf('{');
-            int endIndex = jsonPlainText.LastIndexOf('}');
-            if (startIndex >= 0 && endIndex > startIndex)
+            for (int i = 0; i < events.Count; i++)
             {
-                // 2. Extract only the clean JSON substring between them
-                jsonPlainText = jsonPlainText.Substring(startIndex, (endIndex - startIndex) + 1);
+                ModLogger.Message($"event: {events[i]}");
+                incidentQueue.Enqueue(events[i]);
             }
-            jsonPlainText = jsonPlainText.Replace('\u2011', '-').Replace('\u2013', '-').Replace('\u2014', '-');
-            ModLogger.Message($"llm 2nd stage response: {jsonPlainText}");
-
-            LlmMultipleEventResponse receivedData = JsonSerializer.Deserialize<LlmMultipleEventResponse>(jsonPlainText);
-            
-            if (receivedData == null || receivedData.events == null || receivedData.events.Count == 0)
-            {
-                ModLogger.Error($"Failed to deserialize LLM response or no events found.");
-                return;
-            }
-
-            for (int i = 0; i < receivedData.events.Count; i++)
-            {
-
-
-                var eventData = receivedData.events[i];
-                
-                string defName = defDict.TryGetValue(eventData.eventName, null);
-                ModLogger.Message($"event name{i}: {defName}");
-                ModLogger.Message($"event label {i}: {eventData.eventName}");
-
-                if (defName != null) 
-                {
-                    IncidentDef incidentDef = DefDatabase<IncidentDef>.GetNamed(defDict[eventData.eventName]);
-
-                    IncidentParms parms = new IncidentParms
-                    {
-                        target = target,
-                        customLetterLabel = eventData.eventName,
-                        customLetterText = eventData.message,
-                        forced = true,
-                    };
-
-                    FiringIncident newIncident = new FiringIncident(incidentDef, null, parms);
-                    incidentQueue.Enqueue(newIncident);
-                    incidentData.Enqueue(eventData);
-
-                }
-
-                else
-                {
-                    ModLogger.Message($"Unknown event name: {eventData.eventName}");
-                }
-                
-            }
-
-            isGenerating = false;
         }
     }
 }

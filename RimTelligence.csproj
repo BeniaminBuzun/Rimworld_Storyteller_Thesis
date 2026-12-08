@@ -27,6 +27,8 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.*" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.30.0" GeneratePathProperty="true" />
     <PackageReference Include="HiraokaHyperTools.sqlite-vec" Version="0.1.9" GeneratePathProperty="true" />
+	<PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.0.1" />
+
   </ItemGroup>
 
   <!-- Copy all platform-specific natives into Native/<rid>/ so SqliteBootstrap and
