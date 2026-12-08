@@ -22,7 +22,7 @@ namespace RimTelligence.Source.AiEventCreation
 using System.Linq;
 using RimWorld;
 using Verse;
-using RimTelligence.AiEventCreation;
+using RimTelligence.Source.AiEventCreation;
 
 // Edit this file while the game is running. It is recompiled
 // every time the Wildcard incident fires.

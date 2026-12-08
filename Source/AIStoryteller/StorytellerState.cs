@@ -20,6 +20,7 @@ namespace RimTelligence.Source.AIStoryteller
         private int ticksAfterLastIncident = 0;
         private int delayBeforeNextIncident = 0;
         private bool isGenerating = false;
+        private bool isRunning = false;
         public StorytellerState(Game game)
         {
         }
@@ -63,6 +64,11 @@ namespace RimTelligence.Source.AIStoryteller
                 ModLogger.Message($"Waiting for delay: {ticksAfterLastIncident} ticks elapsed");
                 return false;
             }
+            if (isRunning)
+            {
+                ModLogger.Message($"Incident is currently running, waiting for next check");
+                return false;
+            }
             //if (trigger != null)
             //{
             //    if (trigger.RunAfter(target as Map))
@@ -83,21 +89,24 @@ namespace RimTelligence.Source.AIStoryteller
 
         public async void RunNextIncident(IIncidentTarget target, StorytellerComp comp)
         {
-            if (incidentQueue.Count == 0)
+            isRunning = true;
+            try
             {
-                generateNewEvents(target, comp);
+                if (incidentQueue.Count == 0)
+                {
+                    generateNewEvents(target, comp);
 
-            }
-            ModLogger.Message($"incidents left: {incidentQueue.Count}");
+                }
+                ModLogger.Message($"incidents left: {incidentQueue.Count}");
 
-            delayBeforeNextIncident = 600;
-            const int MaxFixAttempts = 6;
+                delayBeforeNextIncident = 6000;
+                const int MaxFixAttempts = 6;
 
-            string currentlyRunIncidentData = incidentQueue.Dequeue();
-            llmStoryGenerator.AddMessage(new ChatMessage(ChatMessageRoles.User, $"Create rimworld incident based on following story: {currentlyRunIncidentData}" +
-                $"Simplify events if you have to, it does not have to be direct recreation.\r\nMake sure to use rimworld 1.7.\r\n\r\n" +
-                $"Your code should be inside following function:\r\n\r\nusing System;\r\nusing System.Linq;\r\nusing RimWorld;\r\nusing Verse;\r\nusing RimTelligence;\r\nusing RimTelligence.Source.AiEventCreation;\r\n\r\npublic class MyWildcard : IWildcardIncident\r\n{{\r\n    public bool Execute(IncidentParms parms)\r\n    {{\r\n        \r\n    }}\r\n}}" +
-                $"Return only code, nothing else"));
+                string currentlyRunIncidentData = incidentQueue.Dequeue();
+                llmStoryGenerator.AddMessage(new ChatMessage(ChatMessageRoles.User, $"Create rimworld incident based on following story: {currentlyRunIncidentData}" +
+                    $"Simplify events if you have to, it does not have to be direct recreation.\r\nMake sure to use rimworld 1.7.\r\n\r\n" +
+                    $"Your code should be inside following function:\r\n\r\nusing System;\r\nusing System.Linq;\r\nusing RimWorld;\r\nusing Verse;\r\nusing RimTelligence;\r\nusing RimTelligence.Source.AiEventCreation;\r\n\r\npublic class MyWildcard : IWildcardIncident\r\n{{\r\n    public bool Execute(IncidentParms parms)\r\n    {{\r\n        \r\n    }}\r\n}}" +
+                    $"Return only code, nothing else"));
 
                 ChatRichResponse response = await GetResponseWithRetryAsync(llmStoryGenerator);
                 ModLogger.Message(response.Text);
@@ -133,38 +142,41 @@ namespace RimTelligence.Source.AIStoryteller
                         code = WildcardRunner.ExtractCode(response.Text);
                     }
                 }            //else if (currentlyRunIncidentData.runAfter == "customTrigger")
-            //{
-            //    delayBeforeNextIncident = 0; // No delay, wait for trigger
-            //}
-            //else
-            //{
-            //    ModLogger.Message($"Unknown runAfter value: {currentlyRunIncidentData.runAfter}, defaulting to shortDelay");
-            //    delayBeforeNextIncident = 10000; // Default to short delay
-            //})
+                             //{
+                             //    delayBeforeNextIncident = 0; // No delay, wait for trigger
+                             //}
+                             //else
+                             //{
+                             //    ModLogger.Message($"Unknown runAfter value: {currentlyRunIncidentData.runAfter}, defaulting to shortDelay");
+                             //    delayBeforeNextIncident = 10000; // Default to short delay
+                             //})
 
-            //if (currentlyRunIncidentData.runAfter.Contains("join"))
-            //{
-            //    ModLogger.Message($"Trigger placed");
-            //    trigger = new DetectIfJoined();
-            //    trigger.RunBefore(target as Map);
-            //}
-            ticksAfterLastIncident = 0;
-
+                //if (currentlyRunIncidentData.runAfter.Contains("join"))
+                //{
+                //    ModLogger.Message($"Trigger placed");
+                //    trigger = new DetectIfJoined();
+                //    trigger.RunBefore(target as Map);
+                //}
+                ticksAfterLastIncident = 0;
+            }
+            catch (Exception ex)
+            {
+                ModLogger.Error($"Error during incident execution: {ex.Message}");
+            }
+            finally
+            {
+                isRunning = false;
+            }
         }
         private void generateNewEvents(IIncidentTarget target, StorytellerComp comp)
         {
             ModLogger.Message($"generating new events");
             if (target is Map map)
             {
-                try
-                {
-                    LlmCall(map);
+                
+                LlmCall(map);
 
-                }
-                catch (Exception ex)
-                {
-                    ModLogger.Error($"Error during LLM call: {ex.Message}");
-                }
+                
 
             }
         }
@@ -214,44 +226,12 @@ namespace RimTelligence.Source.AIStoryteller
         private async void LlmCall(Map target)
         {
 
-
-            //create a list of human readable labels of events
-            List<string> defNames = DefDatabase<IncidentDef>.AllDefsListForReading
-            .Where(def => def.targetTags != null && def.targetTags.Contains(IncidentTargetTagDefOf.Map_PlayerHome))
-            .Where(def => EventData.descriptions.ContainsKey(def.label)) //allow only events that can be used on player home map
-            .Select(def => "name: " + def.label+ "  " + (EventData.descriptions.TryGetValue(def.label, out EventInfo desc) ? desc.getConditions() : ""))
-            .ToList();
-
-            List<string> defLabels = DefDatabase<IncidentDef>.AllDefsListForReading
-            .Where(def => def.targetTags != null && def.targetTags.Contains(IncidentTargetTagDefOf.Map_PlayerHome))
-            .Where(def => EventData.descriptions.ContainsKey(def.label)) //allow only events that can be used on player home map
-
-            .Select(def => "name: " + def.label + ", description: " + (EventData.descriptions.TryGetValue(def.label, out EventInfo desc) ? desc.Description + ", severity: " + desc.Severity : "No description available") )
-            .ToList();
-
-            //create a dictionary of event labels and their corresponding defNames
-            Dictionary<string, string> defDict = DefDatabase<IncidentDef>.AllDefsListForReading
-            .Where(def => !string.IsNullOrEmpty(def.label)) //delete missing labels
-            .Where(def => def.targetTags != null && def.targetTags.Contains(IncidentTargetTagDefOf.Map_PlayerHome)) //allow only events that can be used on player home map
-            .Where(def => EventData.descriptions.ContainsKey(def.label)) //allow only events that can be used on player home map
-
-            .GroupBy(def => def.label) //save to dict
-            .ToDictionary(
-                group => group.Key,
-                group => group.First().defName
-            );
-            //ColonySnapshot snapshot = ColonySnapshotCapturer.Capture(target);
-
-            string conversionPrompt = "Convert following rimworld events to JSON format: {events:[ {eventName: <name of event>, message:<message displayed when executing event>, runAfter: <how soon should next event occur: longDelay, shortDelay> } ] }\r\n" +
-            "Available events: " + string.Join(", ", defNames) + "\r\n";
-
-
             string generationPrompt = "Write a rimworld story. Story should be consisted of 3-8 incdents, and not be focused on individual colonists, but on a bigger picutre. Story should be for a player to expirience - descripe what happens to colony, but leave reaction to player. Separate each event with ;";
             LLMCommunicationHandler com = new LLMCommunicationHandler();
             llmStoryGenerator = await com.StartNewConversation();
             llmStoryGenerator.AppendSystemMessage(generationPrompt);
             ChatRichResponse response = await GetResponseWithRetryAsync(llmStoryGenerator);
-            List<String> events = response.Text.Split(';').Select(e => e.Trim()).Where(e => !string.IsNullOrEmpty(e)).ToList();
+            List<string> events = response.Text.Split(';').Select(e => e.Trim()).Where(e => !string.IsNullOrEmpty(e)).ToList();
 
             for (int i = 0; i < events.Count; i++)
             {
