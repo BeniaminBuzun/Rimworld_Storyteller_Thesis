@@ -10,11 +10,7 @@ namespace RimTelligence
     {
 
         public int selectedPresetIndex = 0;
-
-        public StorytellerPreset SelectedPreset => Presets.All[selectedPresetIndex];
-
-        public string customStoryPrompt = "Change inside mod setting for custom prompt";
-
+        
         public string llmProviderApiKey = "";
 
         public int ragMaxResultsPerStore = 5;
@@ -114,7 +110,6 @@ namespace RimTelligence
 
         public override void ExposeData()
         {
-            Scribe_Values.Look(ref customStoryPrompt, "storyPrompt", "");
             Scribe_Values.Look(ref selectedPresetIndex, "selectedPresetIndex", 0);
             Scribe_Values.Look(ref llmProviderApiKey, "llmProviderApiKey", "");
             Scribe_Values.Look(ref ragEnabled, "ragEnabled", true);
