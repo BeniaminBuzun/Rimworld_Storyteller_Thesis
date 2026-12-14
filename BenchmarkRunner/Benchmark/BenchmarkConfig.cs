@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 
 namespace RimTelligence.Benchmark
 {
@@ -13,6 +14,8 @@ namespace RimTelligence.Benchmark
         public string providerId { get; set; }
         public string endpoint { get; set; }
         public string apiKey { get; set; }
+        public string thinking { get; set; }
+        public Dictionary<string, string> modelThinking { get; set; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public List<string> models { get; set; } = new List<string>();
     }
 }

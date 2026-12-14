@@ -16,6 +16,11 @@ namespace RimTelligence.CustomEvents.Prompting
 
         public static string Narrate(ColonySnapshot snapshot)
         {
+            return Narrate(snapshot, false);
+        }
+
+        public static string Narrate(ColonySnapshot snapshot, bool includeFactions)
+        {
             if (snapshot == null)
             {
                 ModLogger.Debug("SnapshotNarrator.Narrate: snapshot is null; returning neutral narrative.");
@@ -59,11 +64,11 @@ namespace RimTelligence.CustomEvents.Prompting
             }
 
             // Colony animals
-            if (!string.IsNullOrWhiteSpace(snapshot.colonyAnimals?.ToString()))
+            if (snapshot.colonyAnimalCount > 0 || (snapshot.colonyAnimals != null && snapshot.colonyAnimals.Count > 0))
             {
                 var animalList = snapshot.colonyAnimals ?? new List<GameObjectMeta>();
                 if (animalList.Count > 0)
-                    sb.AppendLine($"Colony animals ({snapshot.colonyAnimalCount}): {string.Join(", ", animalList)}.");
+                    sb.AppendLine($"Colony animals ({snapshot.colonyAnimalCount}): {string.Join(", ", animalList.Select(FormatMetaName))}.");
                 else
                     sb.AppendLine($"Colony animal count: {snapshot.colonyAnimalCount} (no names recorded).");
             }
@@ -95,7 +100,7 @@ namespace RimTelligence.CustomEvents.Prompting
                 var sample = snapshot.wildAnimals
                     .OrderByDescending(entry => entry.count)
                     .Take(6)
-                    .Select(entry => $"{entry.count}x {entry.meta}")
+                    .Select(entry => $"{entry.count}x {FormatMetaName(entry.meta)}")
                     .ToList();
                 sb.AppendLine($"Wildlife nearby: {string.Join(", ", sample)}.");
             }
@@ -104,7 +109,7 @@ namespace RimTelligence.CustomEvents.Prompting
             if (snapshot.cultivatedPlants != null && snapshot.cultivatedPlants.Count > 0)
             {
                 var crops = snapshot.cultivatedPlants
-                    .Select(entry => $"{entry.count}x {entry.meta}")
+                    .Select(entry => $"{entry.count}x {FormatMetaName(entry.meta)}")
                     .ToList();
                 sb.AppendLine($"Crops: {string.Join(", ", crops)}.");
             }
@@ -123,7 +128,7 @@ namespace RimTelligence.CustomEvents.Prompting
             //}
 
             // Faction relations
-            if (snapshot.factionRelations != null && snapshot.factionRelations.Count > 0)
+            if (includeFactions && snapshot.factionRelations != null && snapshot.factionRelations.Count > 0)
             {
                 var relList = snapshot.factionRelations
                     .Select(kv => $"{kv.Key}: {kv.Value}")
@@ -152,6 +157,14 @@ namespace RimTelligence.CustomEvents.Prompting
             else if (pawn.needs.mood < 0.5f) score += 2f;
             if (pawn.traits?.Count > 0) score += 1f;
             return score;
+        }
+
+        private static string FormatMetaName(GameObjectMeta meta)
+        {
+            if (meta == null) return "unknown";
+            if (!string.IsNullOrWhiteSpace(meta.Label)) return meta.Label;
+            if (!string.IsNullOrWhiteSpace(meta.DefName)) return meta.DefName;
+            return "unknown";
         }
 
         private static string DescribePawnFull(PawnSnapshot pawn)

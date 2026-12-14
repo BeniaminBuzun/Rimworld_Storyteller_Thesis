@@ -234,10 +234,25 @@ namespace RimTelligence.CustomEvents.Prompting
                     BuildPreview(rawResponse));
             }
 
-            if (string.IsNullOrWhiteSpace(result.data.letterText)) result.data.letterText = "Something happened.";
-            if (string.IsNullOrWhiteSpace(result.data.letterTitle)) result.data.letterTitle = "Strange Event";
-
+            string narrativeError = ValidateNarrativeRules(result.data);
+            if (narrativeError != null)
+            {
+                return WithPreview(
+                    LlmParseResult<LlmCustomEvent>.Failure(narrativeError),
+                    BuildPreview(rawResponse));
+            }
             return result;
+        }
+
+        private static string ValidateNarrativeRules(LlmCustomEvent data)
+        {
+            if (string.IsNullOrWhiteSpace(data.letterTitle))
+                return "letterTitle is blank.";
+            
+            if (string.IsNullOrWhiteSpace(data.letterText))
+                return "letterText is blank.";
+
+            return null;
         }
 
         private static List<GameEffect> RecoverEffectsFromNarrative(string letterText, IEnumerable<IEffect> chosenEvents, ColonySnapshot snapshot)

@@ -34,16 +34,16 @@ namespace RimTelligence.Benchmark
             ColonySnapshot snapshot = BenchmarkInputs.LoadSnapshot(resolvedSnapshotPath);
 
             List<IEffect> chosenEvents = HeuristicEventSelector.Select(snapshot);
-            string narrative = SnapshotNarrator.Narrate(snapshot);
-            string prompt = ProperPromptGenerator.BuildSystemPrompt(chosenEvents, snapshot);
+            PromptParts parts = ProperPromptGenerator.BuildPromptParts(chosenEvents, snapshot);
+            string combinedPrompt = parts.SystemPrompt + "\n\n" + parts.UserPrompt;
 
-            ModLogger.Message($"[Benchmark] Snapshot '{snapshot.colonyName}' -> prompt of {prompt.Length} chars.");
+            ModLogger.Message($"[Benchmark] Snapshot '{snapshot.colonyName}' -> prompt of {combinedPrompt.Length} chars (system={parts.SystemPrompt.Length}, user={parts.UserPrompt.Length}).");
             ModLogger.Message($"[Benchmark] Cue: {string.Join(", ", chosenEvents.Select(effect => effect.Config.EffectName))}");
             if (repeatCount > 1)
                 ModLogger.Message($"[Benchmark] Repeating each model {repeatCount} time(s) with the same prompt.");
 
             Directory.CreateDirectory(resolvedOutputDirectory);
-            File.WriteAllText(Path.Combine(resolvedOutputDirectory, "benchmark-prompt.txt"), prompt);
+            File.WriteAllText(Path.Combine(resolvedOutputDirectory, "benchmark-prompt.txt"), combinedPrompt);
 
             List<BenchmarkResult> results = new List<BenchmarkResult>();
 
@@ -66,7 +66,7 @@ namespace RimTelligence.Benchmark
                         ModLogger.Message($"[Benchmark] === {provider.name} / {model}{runLabel} ===");
 
                         BenchmarkResult result =
-                            await ModelBenchmark.RunAsync(provider, model, prompt, chosenEvents, snapshot);
+                            await ModelBenchmark.RunAsync(provider, model, parts.UserPrompt, chosenEvents, snapshot, parts.SystemPrompt);
                         result.run = run;
                         results.Add(result);
 

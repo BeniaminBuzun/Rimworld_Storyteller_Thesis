@@ -13,6 +13,12 @@ using System.Threading.Tasks;
 
 namespace RimTelligence.CustomEvents.Prompting
 {
+    public sealed class PromptParts
+    {
+        public string SystemPrompt;
+        public string UserPrompt;
+    }
+
     /// <summary>
     /// Builds the storyteller prompt: the cued consequences, only the snapshot facts those consequences can use,
     /// a few writing rules, and the output format. Replaces SnapshotNarrator.
@@ -25,6 +31,7 @@ namespace RimTelligence.CustomEvents.Prompting
         private const int DetailedPawnsPerEffect = 2;
         private const int MaxDetailedPawns = 6;
         private const int MaxListed = 6;
+        private const int MaxDefDescriptionChars = 60;
         private const float NutritionPerColonistPerDay = 1.6f;
 
         // ----------------------------------------------------------------- tones
@@ -41,26 +48,26 @@ namespace RimTelligence.CustomEvents.Prompting
             ("Tired Poet", "Lyrical but exhausted. Beauty in collapse. Short sentences. One image that lingers.", "Even ruin has a shape."),
         };
 
-        public static string BuildSystemPrompt(List<IEffect> chosenEvents, ColonySnapshot snapshot)
+        public static PromptParts BuildPromptParts(List<IEffect> chosenEvents, ColonySnapshot snapshot)
         {
-            return BuildSystemPrompt(chosenEvents, snapshot, null, null);
+            return BuildPromptParts(chosenEvents, snapshot, null, null);
         }
 
-        public static string BuildSystemPrompt(
+        public static PromptParts BuildPromptParts(
             List<IEffect> chosenEvents,
             ColonySnapshot snapshot,
             IEmbeddingProvider embeddingProvider,
             StaticRagStore ragStore)
         {
-            return BuildSystemPromptAsync(chosenEvents, snapshot, embeddingProvider, ragStore).GetAwaiter().GetResult();
+            return BuildPromptPartsAsync(chosenEvents, snapshot, embeddingProvider, ragStore).GetAwaiter().GetResult();
         }
 
-        public static Task<string> BuildSystemPromptAsync(List<IEffect> chosenEvents, ColonySnapshot snapshot)
+        public static Task<PromptParts> BuildPromptPartsAsync(List<IEffect> chosenEvents, ColonySnapshot snapshot)
         {
-            return BuildSystemPromptAsync(chosenEvents, snapshot, null, null);
+            return BuildPromptPartsAsync(chosenEvents, snapshot, null, null);
         }
 
-        public static async Task<string> BuildSystemPromptAsync(
+        public static async Task<PromptParts> BuildPromptPartsAsync(
             List<IEffect> chosenEvents,
             ColonySnapshot snapshot,
             IEmbeddingProvider embeddingProvider,
@@ -69,20 +76,43 @@ namespace RimTelligence.CustomEvents.Prompting
             chosenEvents = chosenEvents ?? new List<IEffect>();
 
             var tone = _tones[_random.Next(_tones.Length)];
-            int sentences = Math.Min(chosenEvents.Count + 2, 6);   // 1 event = 2, 2 = 3, 3+ = 4
+            int sentences = Math.Min(chosenEvents.Count + 2, 6);   // 1 event = 3, 2 = 4, 3 = 5, 4+ = 6
 
-            var sb = new StringBuilder();
+            var systemSb = new StringBuilder();
+            systemSb.AppendLine("You are a RimWorld storyteller narrator. You are terse and distinctive.");
+            systemSb.AppendLine($"Voice: {tone.name} - {tone.voice}");
+            systemSb.AppendLine($"Principle: \"{tone.sign}\"");
+            systemSb.AppendLine();
 
-            sb.AppendLine("You are a RimWorld storyteller narrator. You are terse and distinctive.");
-            sb.AppendLine($"Voice: {tone.name} - {tone.voice}");
-            sb.AppendLine($"Principle: \"{tone.sign}\"");
-            sb.AppendLine();
+            systemSb.AppendLine("HOW THIS WORKS: You write a tiny story. Afterwards the game applies the CONSEQUENCES in the user message to the colony. " +
+                                "Your story is the CAUSE; the consequences are what follows from it. The reader sees the story, then sees the colony change.");
+            systemSb.AppendLine();
 
-            sb.AppendLine("HOW THIS WORKS: You write a tiny story. Afterwards the game applies the CONSEQUENCES below to the colony. " +
-                          "Your story is the CAUSE; the consequences are what follows from it. The reader sees the story, then sees the colony change.");
-            sb.AppendLine();
+            systemSb.AppendLine("WRITING RULES:");
+            systemSb.AppendLine("- letterTitle: Title Case, 2-4 words, no punctuation.");
+            systemSb.AppendLine($"- letterText: exactly {sentences} sentences. One small story about WHY things change: a gesture, omen, bargain, mistake, rumor or mood that explains the consequences.");
+            systemSb.AppendLine("- NEVER describe a consequence directly. Do not name its mechanism (no pod, meteorite, blight, egg, skill points, defNames, severity words). Let the reader infer it.");
+            systemSb.AppendLine("- Several consequences: invent ONE single cause that explains all of them together.");
+            systemSb.AppendLine("- Severity sets the scale of the cause: LOW is a whisper, MEDIUM a quarrel, HIGH a catastrophe, EXTREME a rupture in the world.");
+            systemSb.AppendLine("- You may invent the cause itself (an omen, a superstition, a promise) but never new colonists. Colonists come only from the facts.");
+            systemSb.AppendLine("- A consequence with a targetPawn: the story is about ONLY that colonist. No other colonist appears, by name or implication.");
+            systemSb.AppendLine("- A consequence without a targetPawn may involve a colonist only if they caused it.");
+            systemSb.AppendLine("- If the pawn's current action contradicts the story, bend the action to fit.");
+            AppendTwist(systemSb);
+            systemSb.AppendLine();
 
-            sb.AppendLine("CONSEQUENCES (apply exactly these effectName values):");
+            systemSb.AppendLine("EXAMPLE (different events, for shape only; do not copy):");
+            systemSb.AppendLine("Consequences: CropBlight; MiracleHealDisease on Mara.");
+            systemSb.AppendLine("letterText: \"Mara spent the night begging the soil to take her fever instead. By dawn the fever was gone, and the fields smelled of something spent.\"");
+            systemSb.AppendLine("Bad: \"Mara was cured of her disease and a blight hit the crops.\" (describes effects instead of causing them)");
+            systemSb.AppendLine();
+
+            systemSb.AppendLine("OUTPUT: one JSON object, no markdown fences, no preamble:");
+            systemSb.AppendLine("{\"letterTitle\":\"...\",\"letterText\":\"...\",\"effects\":[{\"effectName\":\"...\",\"selectedDefName\":[\"...\"],\"severity\":\"LOW|MEDIUM|HIGH|EXTREME\",\"targetPawn\":\"...\"}]}");
+            systemSb.Append("'effects' must contain exactly one object per consequence, never empty. Include only the fields listed under that consequence.");
+
+            var userSb = new StringBuilder();
+            userSb.AppendLine("CONSEQUENCES (apply exactly these effectName values):");
 
             IEmbeddingProvider provider = embeddingProvider;
             StaticRagStore store = ragStore;
@@ -120,35 +150,60 @@ namespace RimTelligence.CustomEvents.Prompting
             var queryCache = new Dictionary<string, float[]>(StringComparer.Ordinal);
 
             foreach (IEffect chosen in chosenEvents)
-                await AppendEventAsync(sb, chosen, snapshot, provider, store, queryCache);
+                await AppendEventAsync(userSb, chosen, snapshot, provider, store, queryCache);
 
-            sb.AppendLine();
+            userSb.AppendLine();
+            userSb.AppendLine(SnapshotNarrator.Narrate(
+                snapshot,
+                includeFactions: AnyEffectUsesFactions(chosenEvents)));
+            userSb.AppendLine();
+            userSb.Append($"Title Case 2-4 words. letterText: {sentences} sentences, under 60 words. JSON only.");
 
-            sb.AppendLine(SnapshotNarrator.Narrate(snapshot));
+            return new PromptParts
+            {
+                SystemPrompt = systemSb.ToString(),
+                UserPrompt = userSb.ToString()
+            };
+        }
 
-            sb.AppendLine("WRITING RULES:");
-            sb.AppendLine("- letterTitle: 2-4 words, no punctuation.");
-            sb.AppendLine($"- letterText: exactly {sentences} sentences. One small story about WHY things change: a gesture, omen, bargain, mistake, rumor or mood that explains the consequences.");
-            sb.AppendLine("- NEVER describe a consequence directly. Do not name its mechanism (no pod, meteorite, blight, egg, skill points, defNames, severity words). Let the reader infer it.");
-            sb.AppendLine("- Several consequences: invent ONE single cause that explains all of them together.");
-            sb.AppendLine("- Severity sets the scale of the cause: LOW is a whisper, MEDIUM a quarrel, HIGH a catastrophe, EXTREME a rupture in the world.");
-            sb.AppendLine("- You may invent the cause itself (an omen, a superstition, a promise) but never new colonists. Colonists come only from the facts.");
-            sb.AppendLine("- A consequence with a targetPawn: the story is about ONLY that colonist. No other colonist appears, by name or implication.");
-            sb.AppendLine("- A consequence without a targetPawn may involve a colonist only if they caused it.");
-            sb.AppendLine("- If the pawn's current action contradicts the story, bend the action to fit.");
-            AppendTwist(sb);
-            sb.AppendLine();
+        public static string BuildSystemPrompt(List<IEffect> chosenEvents, ColonySnapshot snapshot)
+        {
+            return BuildSystemPrompt(chosenEvents, snapshot, null, null);
+        }
 
-            sb.AppendLine("EXAMPLE (different events, for shape only; do not copy):");
-            sb.AppendLine("Consequences: CropBlight; MiracleHealDisease on Mara.");
-            sb.AppendLine("letterText: \"Mara spent the night begging the soil to take her fever instead. By dawn the fever was gone, and the fields smelled of something spent.\"");
-            sb.AppendLine("Bad: \"Mara was cured of her disease and a blight hit the crops.\" (describes effects instead of causing them)");
-            sb.AppendLine();
+        public static string BuildSystemPrompt(
+            List<IEffect> chosenEvents,
+            ColonySnapshot snapshot,
+            IEmbeddingProvider embeddingProvider,
+            StaticRagStore ragStore)
+        {
+            return BuildSystemPromptAsync(chosenEvents, snapshot, embeddingProvider, ragStore).GetAwaiter().GetResult();
+        }
 
-            sb.AppendLine("OUTPUT: one JSON object, no markdown fences, no preamble:");
-            sb.AppendLine("{\"letterTitle\":\"...\",\"letterText\":\"...\",\"effects\":[{\"effectName\":\"...\",\"selectedDefName\":[\"...\"],\"severity\":\"LOW|MEDIUM|HIGH|EXTREME\",\"targetPawn\":\"...\"}]}");
-            sb.AppendLine("'effects' must contain exactly one object per consequence above, never empty. Include only the fields listed under that consequence.");
-            return sb.ToString();
+        public static Task<string> BuildSystemPromptAsync(List<IEffect> chosenEvents, ColonySnapshot snapshot)
+        {
+            return BuildSystemPromptAsync(chosenEvents, snapshot, null, null);
+        }
+
+        public static async Task<string> BuildSystemPromptAsync(
+            List<IEffect> chosenEvents,
+            ColonySnapshot snapshot,
+            IEmbeddingProvider embeddingProvider,
+            StaticRagStore ragStore)
+        {
+            PromptParts parts = await BuildPromptPartsAsync(chosenEvents, snapshot, embeddingProvider, ragStore);
+            return parts.SystemPrompt + "\n\n" + parts.UserPrompt;
+        }
+
+        private static bool AnyEffectUsesFactions(List<IEffect> chosenEvents)
+        {
+            if (chosenEvents == null) return false;
+            return chosenEvents.Any(e =>
+                e?.Config != null &&
+                ((!string.IsNullOrEmpty(e.Config.EffectName) &&
+                  e.Config.EffectName.IndexOf("Faction", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                 (!string.IsNullOrEmpty(e.Config.RelatedDefList) &&
+                  e.Config.RelatedDefList.IndexOf("Faction", StringComparison.OrdinalIgnoreCase) >= 0)));
         }
 
         // ----------------------------------------------------------------- events
@@ -332,7 +387,7 @@ namespace RimTelligence.CustomEvents.Prompting
                             }
 
                             if (selected.Count > 0)
-                                return string.Join(", ", selected.Select(def => def.ToString()));
+                                return string.Join(", ", selected.Select(FormatDefChoice));
                         }
                     }
                 }
@@ -346,7 +401,29 @@ namespace RimTelligence.CustomEvents.Prompting
             IEnumerable<GameObjectMeta> sample = validDefs.Count > maxResults
                 ? validDefs.OrderBy(_ => _random.Next()).Take(maxResults)
                 : validDefs;
-            return string.Join(", ", sample.Select(def => def.ToString()));
+            return string.Join(", ", sample.Select(FormatDefChoice));
+        }
+
+        private static string FormatDefChoice(GameObjectMeta def)
+        {
+            if (def == null) return "unknown";
+
+            string name = !string.IsNullOrWhiteSpace(def.DefName)
+                ? def.DefName
+                : (!string.IsNullOrWhiteSpace(def.Label) ? def.Label : "unknown");
+
+            if (string.IsNullOrWhiteSpace(def.Description))
+                return name;
+
+            string desc = def.Description.Trim().Replace("\r", " ").Replace("\n", " ");
+            int sentenceEnd = desc.IndexOfAny(new[] { '.', '!', '?' });
+            if (sentenceEnd >= 0)
+                desc = desc.Substring(0, sentenceEnd).Trim();
+
+            if (desc.Length > MaxDefDescriptionChars)
+                desc = desc.Substring(0, MaxDefDescriptionChars - 3).TrimEnd() + "...";
+
+            return string.IsNullOrWhiteSpace(desc) ? name : $"{name} ({desc})";
         }
 
         private static void AppendTwist(StringBuilder sb)

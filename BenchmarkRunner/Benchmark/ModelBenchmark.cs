@@ -18,7 +18,8 @@ namespace RimTelligence.Benchmark
             BenchmarkProvider provider,
             string model,
             string prompt,
-            List<IEffect> chosenEvents, ColonySnapshot snapshot)
+            List<IEffect> chosenEvents, ColonySnapshot snapshot,
+            string systemPrompt = null)
         {
             ProviderConfig providerConfig = BuildProviderConfig(provider, model);
 
@@ -32,7 +33,7 @@ namespace RimTelligence.Benchmark
 
             await WakeUpAsync(providerConfig, model, warmup);
 
-            return await RunPromptAsync(providerConfig, provider.name, model, prompt, chosenEvents, snapshot, warmup.warmUpMs);
+            return await RunPromptAsync(providerConfig, provider.name, model, prompt, chosenEvents, snapshot, warmup.warmUpMs, systemPrompt);
         }
 
         internal static ProviderConfig BuildProviderConfig(BenchmarkProvider provider, string model)
@@ -46,8 +47,23 @@ namespace RimTelligence.Benchmark
                 providerId = providerId,
                 apiKey = provider.apiKey ?? string.Empty,
                 chatModel = model,
-                baseUrl = provider.endpoint ?? string.Empty
+                baseUrl = provider.endpoint ?? string.Empty,
+                thinking = ParseThinkingMode(provider, model)
             };
+        }
+
+        private static ThinkingMode ParseThinkingMode(BenchmarkProvider provider, string model)
+        {
+            string raw = null;
+            if (provider?.modelThinking != null && !string.IsNullOrEmpty(model))
+                provider.modelThinking.TryGetValue(model, out raw);
+            if (string.IsNullOrWhiteSpace(raw))
+                raw = provider?.thinking;
+
+            if (!string.IsNullOrWhiteSpace(raw) && Enum.TryParse(raw.Trim(), true, out ThinkingMode parsed))
+                return parsed;
+
+            return ThinkingMode.Default;
         }
 
         internal static async Task<long> WarmUpAsync(ProviderConfig providerConfig, string model)
@@ -64,7 +80,8 @@ namespace RimTelligence.Benchmark
             string prompt,
             List<IEffect> chosenEvents,
             ColonySnapshot snapshot,
-            long warmUpMs = 0)
+            long warmUpMs = 0,
+            string systemPrompt = null)
         {
             BenchmarkResult result = new BenchmarkResult
             {
@@ -88,7 +105,7 @@ namespace RimTelligence.Benchmark
                 result.expectedEffectCount = result.cueEffects.Count;
             }
 
-            await MeasureAsync(providerConfig, prompt, chosenEvents,snapshot,result);
+            await MeasureAsync(providerConfig, prompt, chosenEvents, snapshot, result, systemPrompt);
             return result;
         }
 
@@ -112,13 +129,15 @@ namespace RimTelligence.Benchmark
             string prompt,
             List<IEffect> chosenEvents,
             ColonySnapshot snapshot,
-            BenchmarkResult result)
+            BenchmarkResult result,
+            string systemPrompt = null)
         {
             LlmConnectionResult lastResponse = null;
             Stopwatch stopwatch = Stopwatch.StartNew();
 
             try
             {
+                object schema = EventJsonSchemaBuilder.Build(chosenEvents, snapshot);
                 // Single attempt and no failure letter: a benchmark wants the raw result, not retries.
                 LlmCustomEvent parsedEvent = await IncidentWorker_ProceduralEvent.RequestEventAsync(
                     prompt,
@@ -127,7 +146,9 @@ namespace RimTelligence.Benchmark
                     maxAttempts: 1,
                     announceFailure: false,
                     onResponse: response => lastResponse = response,
-                    snapshot: snapshot);
+                    jsonSchema: schema,
+                    snapshot: snapshot,
+                    systemPrompt: systemPrompt);
 
                 stopwatch.Stop();
                 result.elapsedMs = stopwatch.ElapsedMilliseconds;
