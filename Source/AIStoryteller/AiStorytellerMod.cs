@@ -42,7 +42,7 @@ namespace RimTelligence.AIStoryteller
 
             Widgets.BeginScrollView(outRect, ref mainScroll, viewRect);
 
-            Listing_Standard listing = new Listing_Standard();
+            Listing_Standard listing = new Listing_Standard { maxOneColumn = true };
             listing.Begin(viewRect);
 
             DrawLlmProviderSection(listing);
@@ -54,20 +54,6 @@ namespace RimTelligence.AIStoryteller
             DrawEmbeddingSourceSection(listing);
 
             listing.Gap(8f);
-            listing.GapLine();
-            listing.Gap(10f);
-
-            listing.Label("Story prompt:");
-            listing.Gap(6f);
-
-            Rect textRect = listing.GetRect(160f);
-            Settings.customStoryPrompt = Widgets.TextArea(textRect, Settings.customStoryPrompt);
-
-            listing.Gap(10f);
-            if (listing.ButtonText("Clear"))
-                Settings.customStoryPrompt = "";
-
-            listing.Gap(10f);
             listing.GapLine();
             listing.Gap(10f);
             listing.Label("RAG Context Settings:");
@@ -156,6 +142,7 @@ namespace RimTelligence.AIStoryteller
 
             listing.Gap(4f);
             listing.Label("Thinking mode:");
+            listing.Label("For self hosted it is recommended to disable thinking");
             Rect thinkingRect = listing.GetRect(24f);
             if (Widgets.ButtonText(thinkingRect, config.thinking.ToString()))
             {

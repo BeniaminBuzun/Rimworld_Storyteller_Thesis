@@ -10,6 +10,14 @@ semver section when a version is released.
 
 ## [Unreleased]
 
+## [0.21.3] - 2026-12-14
+
+### Changed
+- Deleted unused customStoryPrompt from settings
+
+### Fixed
+- Selecting embeddings provider now does not break the settings
+
 ## [0.21.2] - 2026-12-03
 
 ### Added
